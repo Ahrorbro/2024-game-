@@ -9,15 +9,34 @@ function GameManager(size, InputManager, Actuator, StorageManager) {
   this.inputManager.on("move", this.move.bind(this));
   this.inputManager.on("restart", this.restart.bind(this));
   this.inputManager.on("keepPlaying", this.keepPlaying.bind(this));
+  this.inputManager.on("undo", this.undo.bind(this));
 
+  this.previousState = null;
   this.setup();
 }
 
 // Restart the game
 GameManager.prototype.restart = function () {
   this.storageManager.clearGameState();
+  this.previousState = null;
   this.actuator.continueGame(); // Clear the game won/lost message
-  this.setup();
+  this.setup(true);
+};
+
+// Undo last move
+GameManager.prototype.undo = function () {
+  if (this.isGameTerminated() || !this.previousState) return;
+
+  var fromGrid = this.grid;
+  var state = this.previousState;
+  this.grid = new Grid(state.grid.size, state.grid.cells);
+  this.score = state.score;
+  this.over = state.over;
+  this.won = state.won;
+  this.keepPlaying = state.keepPlaying;
+  this.previousState = null;
+
+  this.actuate({ smoothUndo: true, fromGrid: fromGrid });
 };
 
 // Keep playing after winning (allows going over 2048)
@@ -32,7 +51,7 @@ GameManager.prototype.isGameTerminated = function () {
 };
 
 // Set up the game
-GameManager.prototype.setup = function () {
+GameManager.prototype.setup = function (smoothTransition) {
   var previousState = this.storageManager.getGameState();
 
   // Reload the game from a previous game if present
@@ -55,7 +74,7 @@ GameManager.prototype.setup = function () {
   }
 
   // Update the actuator
-  this.actuate();
+  this.actuate(smoothTransition ? { smoothTransition: true } : undefined);
 };
 
 // Set up the initial tiles to start the game with
@@ -76,7 +95,7 @@ GameManager.prototype.addRandomTile = function () {
 };
 
 // Sends the updated grid to the actuator
-GameManager.prototype.actuate = function () {
+GameManager.prototype.actuate = function (opts) {
   if (this.storageManager.getBestScore() < this.score) {
     this.storageManager.setBestScore(this.score);
   }
@@ -88,13 +107,18 @@ GameManager.prototype.actuate = function () {
     this.storageManager.setGameState(this.serialize());
   }
 
-  this.actuator.actuate(this.grid, {
+  var metadata = {
     score:      this.score,
     over:       this.over,
     won:        this.won,
     bestScore:  this.storageManager.getBestScore(),
     terminated: this.isGameTerminated()
-  });
+  };
+  if (opts) {
+    for (var key in opts) metadata[key] = opts[key];
+  }
+
+  this.actuator.actuate(this.grid, metadata);
 
 };
 
@@ -132,6 +156,8 @@ GameManager.prototype.move = function (direction) {
   var self = this;
 
   if (this.isGameTerminated()) return; // Don't do anything if the game's over
+
+  var savedState = this.serialize();
 
   var cell, tile;
 
@@ -180,6 +206,7 @@ GameManager.prototype.move = function (direction) {
   });
 
   if (moved) {
+    this.previousState = savedState;
     this.addRandomTile();
 
     if (!this.movesAvailable()) {

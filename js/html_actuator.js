@@ -9,16 +9,53 @@ function HTMLActuator() {
 
 HTMLActuator.prototype.actuate = function (grid, metadata) {
   var self = this;
+  var doSmoothTransition = metadata.smoothTransition;
+  var fromGrid = metadata.fromGrid;
+
+  if (doSmoothTransition) {
+    self.tileContainer.classList.add("smooth-transition-out");
+    setTimeout(function () {
+      self.applyGridUpdate(grid, metadata);
+      self.tileContainer.classList.remove("smooth-transition-out");
+    }, 220);
+  } else if (fromGrid) {
+    self.applyGridUpdate(grid, metadata, fromGrid);
+  } else {
+    self.applyGridUpdate(grid, metadata);
+  }
+};
+
+HTMLActuator.prototype.applyGridUpdate = function (grid, metadata, fromGrid) {
+  var self = this;
 
   window.requestAnimationFrame(function () {
     self.clearContainer(self.tileContainer);
 
-    grid.cells.forEach(function (column) {
-      column.forEach(function (cell) {
-        if (cell) {
-          self.addTile(cell);
-        }
+    var tilesToAdd = [];
+    var usedFrom = {};
+    if (fromGrid) {
+      grid.cells.forEach(function (column, x) {
+        column.forEach(function (cell, y) {
+          if (cell) {
+            var tile = cell;
+            var fromPos = self.findFromPosition(tile, fromGrid, usedFrom);
+            if (fromPos && (fromPos.x !== tile.x || fromPos.y !== tile.y)) {
+              tile.previousPosition = fromPos;
+            }
+            tilesToAdd.push(tile);
+          }
+        });
       });
+    } else {
+      grid.cells.forEach(function (column) {
+        column.forEach(function (cell) {
+          if (cell) tilesToAdd.push(cell);
+        });
+      });
+    }
+
+    tilesToAdd.forEach(function (tile) {
+      self.addTile(tile);
     });
 
     self.updateScore(metadata.score);
@@ -33,6 +70,43 @@ HTMLActuator.prototype.actuate = function (grid, metadata) {
     }
 
   });
+};
+
+HTMLActuator.prototype.findFromPosition = function (tile, fromGrid, usedFrom) {
+  var x = tile.x, y = tile.y, v = tile.value;
+  var fromCells = fromGrid.cells;
+  var key = function (a, b) { return a + "," + b; };
+
+  if (fromCells[x] && fromCells[x][y]) {
+    var fromTile = fromCells[x][y];
+    if (fromTile.value === v) {
+      usedFrom[key(x, y)] = true;
+      return { x: x, y: y };
+    }
+  }
+
+  for (var fx = 0; fx < fromGrid.size; fx++) {
+    for (var fy = 0; fy < fromGrid.size; fy++) {
+      if (usedFrom[key(fx, fy)]) continue;
+      if (fromCells[fx] && fromCells[fx][fy]) {
+        var ft = fromCells[fx][fy];
+        if (ft.value === v) {
+          usedFrom[key(fx, fy)] = true;
+          return { x: fx, y: fy };
+        }
+      }
+    }
+  }
+
+  for (var fx = 0; fx < fromGrid.size; fx++) {
+    for (var fy = 0; fy < fromGrid.size; fy++) {
+      if (fromCells[fx] && fromCells[fx][fy]) {
+        var ft = fromCells[fx][fy];
+        if (ft.value === v * 2) return { x: fx, y: fy };
+      }
+    }
+  }
+  return null;
 };
 
 // Continues the game (both restart and keep playing)
@@ -104,20 +178,8 @@ HTMLActuator.prototype.positionClass = function (position) {
 };
 
 HTMLActuator.prototype.updateScore = function (score) {
-  this.clearContainer(this.scoreContainer);
-
-  var difference = score - this.score;
   this.score = score;
-
   this.scoreContainer.textContent = this.score;
-
-  if (difference > 0) {
-    var addition = document.createElement("div");
-    addition.classList.add("score-addition");
-    addition.textContent = "+" + difference;
-
-    this.scoreContainer.appendChild(addition);
-  }
 };
 
 HTMLActuator.prototype.updateBestScore = function (bestScore) {
